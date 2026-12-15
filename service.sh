@@ -1,39 +1,43 @@
 #!/system/bin/sh
-# FuckACE 启动服务：遮蔽 inte.ko，并尝试卸载 ACE 相关模块 inte。
+# FuckACE：service 阶段做 rmmod 盯防，不再自行挂载。
+
 MODDIR=${0%/*}
 LOG="$MODDIR/log.txt"
 KO="/vendor_dlkm/lib/modules/inte.ko"
 
-echo "[service] start $(date)" > "$LOG"
+echo "[service] start $(date)" >> "$LOG"
 
-do_block() {
-  if ! grep -q 'modules/inte.ko' /proc/mounts 2>/dev/null; then
-    if toybox mount -o bind /dev/null "$KO" 2>>"$LOG" \
-       || /data/adb/ksu/bin/busybox mount -o bind /dev/null "$KO" 2>>"$LOG"; then
-      echo "[service] inte.ko path masked with /dev/null $(date)" >> "$LOG"
-    else
-      echo "[service] bind mount FAILED $(date)" >> "$LOG"
-    fi
+if [ -s "$KO" ]; then
+  echo "[service] WARNING: inte.ko 未被遮蔽 (size=$(wc -c < "$KO" 2>/dev/null))，请检查元模块的 vendor_dlkm 分区注入" >> "$LOG"
+else
+  echo "[service] inte.ko 已遮蔽 (0 bytes)" >> "$LOG"
+fi
+
+# 返回 0=已卸载，1=卸载失败，2=未加载
+unload_inte() {
+  grep -qw inte /proc/modules 2>/dev/null || return 2
+  if command -v rmmod >/dev/null 2>&1; then
+    rmmod inte 2>>"$LOG" && return 0
   fi
+  for b in /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox /system/bin/busybox; do
+    [ -x "$b" ] && "$b" rmmod inte 2>>"$LOG" && return 0
+  done
+  return 1
 }
 
-do_unload() {
-  if grep -qw inte /proc/modules 2>/dev/null; then
-    if toybox rmmod inte 2>>"$LOG" || /data/adb/ksu/bin/busybox rmmod inte 2>>"$LOG"; then
-      echo "[service] ACE-related module inte unloaded $(date)" >> "$LOG"
-    else
-      echo "[service] failed to unload ACE-related module inte $(date)" >> "$LOG"
-    fi
-  fi
+watch_once() {
+  unload_inte
+  case "$?" in
+    0) echo "[service] inte unloaded $(date)" >> "$LOG" ;;
+    1) echo "[service] rmmod inte failed $(date)" >> "$LOG" ;;
+  esac
 }
 
-do_block
-do_unload
-
+watch_once
 i=0
 while [ "$i" -lt 60 ]; do
   sleep 10
-  do_unload
+  watch_once
   i=$((i + 1))
 done
 echo "[service] monitor window done $(date)" >> "$LOG"

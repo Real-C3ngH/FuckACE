@@ -1,12 +1,25 @@
 #!/system/bin/sh
-# FuckACE 开机早期处理：尝试遮蔽 ACE 相关模块文件 inte.ko。
+# FuckACE：post-fs-data 阶段卸载已加载的 inte。
+# inte.ko 路径的遮蔽由元模块在其挂载阶段注入空文件完成。
+
 MODDIR=${0%/*}
 LOG="$MODDIR/log.txt"
-KO="/vendor_dlkm/lib/modules/inte.ko"
 
-if ! grep -q 'modules/inte.ko' /proc/mounts 2>/dev/null; then
-  if toybox mount -o bind /dev/null "$KO" 2>>"$LOG" \
-     || /data/adb/ksu/bin/busybox mount -o bind /dev/null "$KO" 2>>"$LOG"; then
-    echo "[post-fs-data] inte.ko path masked early $(date)" >> "$LOG"
+unload_inte() {
+  grep -qw inte /proc/modules 2>/dev/null || return 0
+  if command -v rmmod >/dev/null 2>&1; then
+    rmmod inte 2>>"$LOG" && return 0
+  fi
+  for b in /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox /system/bin/busybox; do
+    [ -x "$b" ] && "$b" rmmod inte 2>>"$LOG" && return 0
+  done
+  return 1
+}
+
+if grep -qw inte /proc/modules 2>/dev/null; then
+  if unload_inte; then
+    echo "[post-fs-data] inte unloaded $(date)" >> "$LOG"
+  else
+    echo "[post-fs-data] rmmod inte failed $(date)" >> "$LOG"
   fi
 fi
